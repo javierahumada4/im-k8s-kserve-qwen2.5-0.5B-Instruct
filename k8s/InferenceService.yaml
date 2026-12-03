@@ -1,7 +1,7 @@
 apiVersion: serving.kserve.io/v1beta1
 kind: InferenceService
 metadata:
-  name: huggingface-gemma2
+  name: huggingface-qwen
   namespace: kserve-test
 spec:
   predictor:
@@ -9,10 +9,11 @@ spec:
       modelFormat:
         name: huggingface
       args:
-        - --model_name=gemma2
-        - --model_id=google/gemma-1.1-2b-it
+        - --model_name=qwen-proyecto-final
+        - --model_id=javierahumada4/qwen-proyecto-final
         - --backend=huggingface
         - --dtype=bfloat16
+        - --max_model_len=1024
       env:
         - name: HF_HOME
           value: /tmp/hf_cache
@@ -24,10 +25,26 @@ spec:
               optional: false
       resources:
         requests:
-          cpu: "4"
-          memory: "16Gi"
-          ephemeral-storage: "8Gi"
+          cpu: "2"
+          memory: "6Gi"
+          ephemeral-storage: "4Gi"
         limits:
           cpu: "4"
-          memory: "16Gi"
+          memory: "12Gi"
           ephemeral-storage: "8Gi"
+      startupProbe:
+        httpGet:
+          path: /v2/health/ready
+          port: 8080
+        initialDelaySeconds: 30
+        periodSeconds: 10
+        timeoutSeconds: 5
+        failureThreshold: 60
+      readinessProbe:
+        httpGet:
+          path: /v2/health/ready
+          port: 8080
+        periodSeconds: 10
+        timeoutSeconds: 5
+        failureThreshold: 3
+
