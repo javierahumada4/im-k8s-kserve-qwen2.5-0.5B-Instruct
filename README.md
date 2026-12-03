@@ -1,6 +1,6 @@
 # Author
 
-- **Name:** Juan Vicente Herrera Ruiz de Alejo
+- **Name:** Juan Vicente "BIG DATA" Herrera Ruiz de Alejo
 - **GitHub:** [@juanviz](https://github.com/juanviz)
 - **Role:** Author and Maintainer
 - **Affiliation:** ICAI - Universidad Pontificia Comillas
