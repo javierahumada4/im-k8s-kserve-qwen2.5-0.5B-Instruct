@@ -7,7 +7,7 @@
 
 - **Hugging Face Hub:** https://huggingface.co/javierahumada4/qwen-proyecto-final
 - **Modelo base:** `Qwen/Qwen2.5-0.5B-Instruct` (0.49B parámetros, `Qwen2ForCausalLM`, con `chat_template`).
-- **Entrenamiento:** TODO: técnica (LoRA fusionado con `merge_and_unload()` / fine-tuning completo), dataset y dominio, epochs, hiperparámetros principales.
+- **Entrenamiento:** sin fine-tuning adicional. El repositorio publica en nuestra cuenta de Hugging Face los pesos de `Qwen/Qwen2.5-0.5B-Instruct` sin modificar (mismo `model.safetensors`), y el despliegue lo consume desde ahí como modelo propio. El pipeline de despliegue es independiente de los pesos: sustituir `--model_id` por un modelo fine-tuneado no requiere más cambios.
 - **Formato publicado:** `model.safetensors` en bfloat16 (~988 MB) + `config.json` + tokenizador (`tokenizer.json`, `tokenizer_config.json`, `vocab.json`, `merges.txt`).
 
 ## 2. Arquitectura de despliegue
@@ -64,13 +64,13 @@ Dashboard de Google Cloud Monitoring (CPU usage time *rate* y Memory used bytes,
 Petición (`scripts/curl_chat.sh "<prompt>"`):
 
 ```text
-TODO: prompt del dominio del fine-tuning
+TODO: prompt enviado
 ```
 
 Respuesta:
 
 ```text
-TODO: respuesta del modelo, donde se aprecie el comportamiento aprendido
+TODO: respuesta del modelo
 ```
 
 ## 5. Rendimiento en CPU
