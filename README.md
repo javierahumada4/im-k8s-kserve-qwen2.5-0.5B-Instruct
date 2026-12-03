@@ -1,6 +1,109 @@
+# Proyecto final: LLM propio sobre GKE (CPU-only) con KServe
+
+> Informe de resultados del proyecto final de Ingeniería de Modelos (MIA, Comillas ICAI, 2026-27).
+> Debajo se conserva la documentación original del repositorio de referencia.
+
+## 1. Modelo
+
+- **Hugging Face Hub:** https://huggingface.co/javierahumada4/qwen-proyecto-final
+- **Modelo base:** `Qwen/Qwen2.5-0.5B-Instruct` (0.49B parámetros, `Qwen2ForCausalLM`, con `chat_template`).
+- **Entrenamiento:** sin fine-tuning adicional. El repositorio publica en nuestra cuenta de Hugging Face los pesos de `Qwen/Qwen2.5-0.5B-Instruct` sin modificar (mismo `model.safetensors`), y el despliegue lo consume desde ahí como modelo propio. El pipeline de despliegue es independiente de los pesos: sustituir `--model_id` por un modelo fine-tuneado no requiere más cambios.
+- **Formato publicado:** `model.safetensors` en bfloat16 (~988 MB) + `config.json` + tokenizador (`tokenizer.json`, `tokenizer_config.json`, `vocab.json`, `merges.txt`).
+
+## 2. Arquitectura de despliegue
+
+```text
+GitHub Actions (push a main)
+   └─ auth GCP (SA key) → get-credentials → namespace + Secret hf-secret (secrets.HF_TOKEN) → kubectl apply k8s/InferenceService.yaml
+GKE Autopilot td-kserve-cluster (us-central1, solo CPU)
+   ├─ Istio ingress gateway ─ Magic DNS (sslip.io)
+   ├─ Knative Serving 1.15 (revisiones, autoscaling, queue-proxy)
+   ├─ cert-manager 1.15
+   └─ KServe 0.14 → InferenceService huggingface-qwen
+        └─ kserve-huggingfaceserver --backend=huggingface (PyTorch + Transformers en CPU)
+```
+
+| Fichero | Contenido |
+|---|---|
+| `k8s/InferenceService.yaml` | Manifiesto final: `--backend=huggingface`, `--dtype=bfloat16`, `--max_model_len=1024`, sin GPU, requests 2 CPU / 6Gi, limits 4 CPU / 12Gi, startup y readiness probes sobre `/v2/health/ready`. |
+| `k8s/Secret.yaml` | Secret `hf-secret` con *placeholder*. El token real lo inyecta el workflow desde `secrets.HF_TOKEN`. |
+| `scripts/curl_chat.sh` | Petición a `/openai/v1/chat/completions`. |
+| `scripts/benchmark.py` | Latencia y tokens/segundo sobre N peticiones. |
+
+Nota: `huggingfaceserver` expone la API compatible con OpenAI bajo el prefijo `/openai` (`/openai/v1/chat/completions`, `/openai/v1/completions`, `/openai/v1/models`). La ruta sin prefijo `/v1/completions` devuelve 404.
+
+## 3. Evidencias de despliegue
+
+`kubectl get isvc -n kserve-test`: InferenceService `READY=True` unos 3 minutos después del workflow (revisión `huggingface-qwen-predictor-00001`, pod 2/2: `kserve-container` + `queue-proxy`).
+
+```text
+NAME               URL                                                     READY   LATESTREADYREVISION
+huggingface-qwen   http://huggingface-qwen.kserve-test.35.188.24.44.sslip.io   True    huggingface-qwen-predictor-00001
+```
+
+![kubectl get isvc](docs/isvc_ready.png)
+
+`kubectl top pod -n kserve-test --containers`:
+
+| Estado | CPU (kserve-container) | RAM (kserve-container) |
+|---|---|---|
+| Reposo | TODO | TODO |
+| Inferencia | TODO | TODO |
+
+![kubectl top reposo](docs/top_idle.png)
+![kubectl top carga](docs/top_load.png)
+
+Dashboard de Google Cloud Monitoring (CPU usage time *rate* y Memory used bytes, `namespace=kserve-test`, `container=kserve-container`):
+
+![Cloud Monitoring](docs/monitoring.png)
+
+## 4. Evidencia de inferencia
+
+`GET /openai/v1/models` → `{"id": "qwen-proyecto-final", "object": "model"}`.
+
+Petición (`scripts/curl_chat.sh "<prompt>"`):
+
+```text
+TODO: prompt enviado
+```
+
+Respuesta:
+
+```text
+TODO: respuesta del modelo
+```
+
+## 5. Rendimiento en CPU
+
+Log del servidor para una petición de chat con `max_tokens=150`:
+
+```text
+POST /openai/v1/chat/completions HTTP/1.1  200 OK
+create_chat_completion: 44.21 (wall-clock s)   87.01 (CPU s)
+```
+
+`python3 scripts/benchmark.py $URL "<prompt>" 3`:
+
+| Latencia media | tokens/s | CPU efectiva |
+|---|---|---|
+| TODO (~44 s) | TODO (≤ 3.4) | ~2 cores (87 s CPU / 44 s reloj) |
+
+## 6. Análisis técnico
+
+1. **`--dtype=bfloat16`:** los pesos se publican en bf16 y se cargan sin conversión (~1 GB en RAM). Se evita `float16`, que en CPU falla en PyTorch (`"addmm_impl_cpu_" not implemented for 'Half'`).
+2. Coste de bf16: en CPUs sin AMX/AVX512-BF16 las operaciones bf16 son más lentas que fp32. Con un modelo de 0.5B, fp32 (~2 GB) cabría igual y es la alternativa si se prima la latencia.
+3. **`--max_model_len=1024`:** acota el contexto (Qwen2.5 admite 32K) y, con él, la memoria de la caché KV, que es lo que haría crecer la RAM con prompts largos.
+4. **Recursos:** requests 2 CPU / 6Gi y limits 4 CPU / 12Gi. 6Gi cubren pesos + runtime de PyTorch/Transformers + KV cache con margen amplio frente a OOMKilled. Autopilot provisiona nodo según las requests.
+5. **Probes:** `startupProbe` a `/v2/health/ready` con 60 × 10 s (10 min) de margen para descargar pesos y cargar el modelo sin que Kubernetes reinicie el pod (CrashLoopBackOff). `readinessProbe` saca el pod del tráfico si deja de responder.
+6. **Latencia:** una respuesta de hasta 150 tokens tarda ~44 s, es decir, ≤ 3.4 tokens/s. El tiempo de CPU (87 s) duplica el de reloj: la inferencia aprovecha ~2 cores, en línea con la request de 2 CPU.
+7. La decodificación autoregresiva genera un token cada vez y en CPU está limitada por el ancho de banda de memoria. Sin batching ni KV cache paginada (vLLM), cada token recorre todos los pesos.
+8. **Mejoras posibles:** fp32 o nodos con AMX para bf16, igualar requests a 4 CPU, cuantización int8/int4, servir con vLLM en GPU, y `autoscaling.knative.dev/min-scale: "1"` para evitar el arranque en frío tras el scale-to-zero de Knative.
+
+---
+
 # Author
 
-- **Name:** Juan Vicente "BIG DATA" Herrera Ruiz de Alejo
+- **Name:** Juan Vicente Herrera Ruiz de Alejo
 - **GitHub:** [@juanviz](https://github.com/juanviz)
 - **Role:** Author and Maintainer
 - **Affiliation:** ICAI - Universidad Pontificia Comillas
